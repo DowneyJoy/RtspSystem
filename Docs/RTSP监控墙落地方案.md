@@ -227,9 +227,50 @@ RtspSubsystem/
 └── Build/RtspWall.apk            # 最终 Android 产物
 ```
 
-## 9. 后续可选方向
+## 9. 媒体播放模块（新增，全 UGUI，2026-12-10）
+
+### 9.1 需求
+
+按服务器 UDP 命令切换 5 种界面，视频全屏播放、支持播放/暂停/停止/重播/音量控制。
+
+| 命令 | 界面 | 行为 |
+|---|---|---|
+| `Video1` | 单视频「01心肺复苏」 | 播放完暂停停留在最后一帧 |
+| `Video2` | 视频列表「02海姆立克急救法」 | 单视频列表循环播放 |
+| `Video3` | 视频列表「01心肺复苏 + 02海姆立克急救法」 | 多视频顺序循环播放 |
+| `Rtsp` | 原 RTSP 4 路监控墙 | 切换到已有监控墙界面 |
+| `Idle` | 静态 UI 图（Texture/UI界面.png） | UGUI Image 等比铺满 |
+
+### 9.2 实现（`Assets/Scripts/Media/`）
+
+| 文件 | 职责 |
+|---|---|
+| `VideoPlaybackController.cs` | VideoPlayer → RenderTexture(1920×1080) → RawImage；两种模式（单视频停末帧 / 列表循环）；播放/暂停/停止/重播/音量；`prepareCompleted` 回调里 Play（避免停在 paused） |
+| `IdlePanel.cs` | 静态 UI 图加载 + UGUI Image `preserveAspect` 等比显示 |
+| `UdpCommandReceiver.cs` | UdpClient 后台线程监听（默认 9000）→ ConcurrentQueue → 主线程 Update 消费；命令规范化支持 `Video1`/`【Video1】`/大小写 |
+| `MediaWallApp.cs` | 总控状态机：5 模式切换、顶栏状态、控制条（播放/暂停/停止/重播 + 音量 Slider）、快捷键 1-5 本地验证 |
+| `MediaWallBootstrap.cs` | 进 Play 自动创建总控（默认 Idle）；`RtspWallBootstrap.Enabled` 改为 false，RTSP 墙由总控按需激活 |
+
+**资源**：`Assets/Videos/01心肺复苏.mp4`（94s）、`Assets/Videos/02海姆立克急救法.mp4`（163s），均 1920×1080 H264+AAC；`Assets/Textures/UI界面.png`（1920×1080）。
+
+**UDP 测试**：`powershell -ExecutionPolicy Bypass -File Tools/send_udp.ps1 -Command Video1`（端口 9000，也可用快捷键 1-5）。
+
+### 9.3 验证结果（Windows 编辑器实测）
+
+5 种模式全部通过 UDP 命令切换验证，0 错误；截图见 `Assets/Screenshots/media_{idle2,video1_v2,video2,video3,rtsp}.png`。
+注意：切到 Rtsp 才激活 4 路 ffmpeg 解码，其他模式不占解码资源。
+
+### 9.4 本次踩坑
+
+- `IdlePanel` 一个 GameObject 加了两个 Image → 第二个返回 null 空引用 → 合并为单个 Image 兼作背景与贴图。
+- Idle 节点挂在 Canvas 外导致 SetActive 无效 → 改挂 Canvas 下独立节点。
+- `Prepare()` 后立即 `Play()` 视频停在 paused（白屏）→ 改在 `prepareCompleted` 回调里 Play。
+- `Start()` 声明 `IEnumerator` 但无 yield → 编译 CS0161，改为 `void`。
+
+## 10. 后续可选方向
 
 - **WebRTC 低延迟二期**：MediaMTX 8889 已开 WHEP，桌面/Android 接 com.unity.webrtc，延迟可压到 <100ms（音频需转 Opus）。
 - **正式签名发布**：keystore 签名、关闭 development build、混淆。
 - **多实例动态增减**：按需动态增减通道窗口。
 - **开机自启 / 常驻**：Android 盒子场景的 kiosk 模式。
+- **Android 端视频播放**：VideoPlayer 在 Android 需把视频移到 StreamingAssets/Videos（当前在 Assets/Videos，打包不会包含）；UDP 端口防火墙放行。
